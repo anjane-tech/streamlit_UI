@@ -21,195 +21,170 @@ for key in ["source_df", "target_df"]:
 # Layout
 left_col, right_col = st.columns(2)
 
-# Source Input
+# ------------------- SOURCE -------------------
 with left_col:
-    st.subheader("📂 Source Input")
-    source_input_type = st.radio("Source Type", ["CSV", "JSON", "Database"], horizontal=True, key="source_type")
-    uploaded_file = st.file_uploader("Upload Source File", type=["csv", "json"], key="source_file")
-    source_db_url = st.text_input("Source DB URL", placeholder="e.g., sqlite:///source.db", key="src_url")
-    source_query = st.text_area("Source Query", "SELECT * FROM uploaded_source_data", key="src_query")
+    st.subheader("🟩 Source")
+    source_input_type = st.selectbox("Source Type", ["CSV", "JSON", "Database"], key="source_type")
 
-# Target Input
+    if source_input_type == "CSV":
+        uploaded_file = st.file_uploader("Upload Source CSV", type=["csv"], key="source_csv")
+    elif source_input_type == "JSON":
+        uploaded_file = st.file_uploader("Upload Source JSON", type=["json"], key="source_json")
+    elif source_input_type == "Database":
+        source_db_url = st.text_input("Source DB URL", placeholder="e.g., sqlite:///source.db", key="src_url")
+
+    if source_input_type == "Database" or uploaded_file:
+        source_query = st.text_area("Source SQL", "SELECT * FROM uploaded_source_data", key="src_query")
+
+    if st.button("Load Source"):
+        if source_input_type in ["CSV", "JSON"] and uploaded_file:
+            content = uploaded_file.read()
+            uploaded_file.seek(0)
+            if source_input_type == "CSV":
+                df = pl.read_csv(io.BytesIO(content))
+            else:
+                records = json.load(io.BytesIO(content))
+                if not isinstance(records, list):
+                    st.error("Uploaded JSON must be an array of records.")
+                    st.stop()
+                df = pl.DataFrame(records)
+
+            df = df.rename({col: col.strip().lower() for col in df.columns})
+            duckdiffDB.register("uploaded_source_data", df)
+
+            if source_query.strip():
+                try:
+                    result_df = duckdiffDB.execute(source_query).pl()
+                    duckdiffDB.register("source_table", result_df)
+                    st.session_state.source_df = result_df
+                except Exception as e:
+                    st.error(f"❌ Source query error: {e}")
+
+        elif source_input_type == "Database" and source_db_url.strip() and source_query.strip():
+            try:
+                engine = create_engine(source_db_url)
+                with engine.connect() as conn:
+                    df = pl.read_database(query=text(source_query), connection=conn)
+                df = df.rename({col: col.strip().lower() for col in df.columns})
+                duckdiffDB.register("source_table", df)
+                st.session_state.source_df = df
+            except Exception as e:
+                st.error(f"❌ Source DB error: {e}")
+
+# ------------------- TARGET -------------------
 with right_col:
-    st.subheader("🌟 Target Input")
-    target_input_type = st.radio("Target Type", ["CSV", "JSON", "Database"], horizontal=True, key="target_type")
-    uploaded_target_file = st.file_uploader("Upload Target File", type=["csv", "json"], key="target_file")
-    target_db_url = st.text_input("Target DB URL", placeholder="e.g., sqlite:///target.db", key="tgt_url")
-    target_query = st.text_area("Target Query", "SELECT * FROM uploaded_target_data", key="tgt_query")
+    st.subheader("🗭 Target")
+    target_input_type = st.selectbox("Target Type", ["CSV", "JSON", "Database"], key="target_type")
 
-# Load Source
-def load_source():
-    if source_input_type in ["CSV", "JSON"] and uploaded_file:
-        content = uploaded_file.read()
-        uploaded_file.seek(0)
-        if source_input_type == "CSV":
-            df = pl.read_csv(io.BytesIO(content))
-        else:  # JSON
-            records = json.load(io.BytesIO(content))
-            if not isinstance(records, list):
-                st.error("Uploaded JSON must be an array of records.")
-                return
-            df = pl.DataFrame(records)
+    if target_input_type == "CSV":
+        uploaded_target_file = st.file_uploader("Upload Target CSV", type=["csv"], key="target_csv")
+    elif target_input_type == "JSON":
+        uploaded_target_file = st.file_uploader("Upload Target JSON", type=["json"], key="target_json")
+    elif target_input_type == "Database":
+        target_db_url = st.text_input("Target DB URL", placeholder="e.g., sqlite:///target.db", key="tgt_url")
 
-        df = df.rename({col: col.strip().lower() for col in df.columns})
-        duckdiffDB.register("uploaded_source_data", df)
+    if target_input_type == "Database" or uploaded_target_file:
+        target_query = st.text_area("Target SQL", "SELECT * FROM uploaded_target_data", key="tgt_query")
 
-        if source_query.strip():
-            try:
-                result_df = duckdiffDB.execute(source_query).pl()
-                duckdiffDB.register("source_table", result_df)
-                st.session_state.source_df = result_df
-            except Exception as e:
-                st.error(f"❌ Source query error: {e}")
+    if st.button("Load Target"):
+        if target_input_type in ["CSV", "JSON"] and uploaded_target_file:
+            content = uploaded_target_file.read()
+            uploaded_target_file.seek(0)
+            if target_input_type == "CSV":
+                df = pl.read_csv(io.BytesIO(content))
+            else:
+                records = json.load(io.BytesIO(content))
+                if not isinstance(records, list):
+                    st.error("Uploaded JSON must be an array of records.")
+                    st.stop()
+                df = pl.DataFrame(records)
 
-    elif source_input_type == "Database" and source_db_url.strip() and source_query.strip():
-        try:
-            engine = create_engine(source_db_url)
-            with engine.connect() as conn:
-                df = pl.read_database(query=text(source_query), connection=conn)
             df = df.rename({col: col.strip().lower() for col in df.columns})
-            duckdiffDB.register("source_table", df)
-            st.session_state.source_df = df
-        except Exception as e:
-            st.error(f"❌ Source DB error: {e}")
+            duckdiffDB.register("uploaded_target_data", df)
 
-# Load Target
-def load_target():
-    if target_input_type in ["CSV", "JSON"] and uploaded_target_file:
-        content = uploaded_target_file.read()
-        uploaded_target_file.seek(0)
-        if target_input_type == "CSV":
-            df = pl.read_csv(io.BytesIO(content))
-        else:  # JSON
-            records = json.load(io.BytesIO(content))
-            if not isinstance(records, list):
-                st.error("Uploaded JSON must be an array of records.")
-                return
-            df = pl.DataFrame(records)
+            if target_query.strip():
+                try:
+                    result_df = duckdiffDB.execute(target_query).pl()
+                    duckdiffDB.register("target_table", result_df)
+                    st.session_state.target_df = result_df
+                except Exception as e:
+                    st.error(f"❌ Target query error: {e}")
 
-        df = df.rename({col: col.strip().lower() for col in df.columns})
-        duckdiffDB.register("uploaded_target_data", df)
-
-        if target_query.strip():
+        elif target_input_type == "Database" and target_db_url.strip() and target_query.strip():
             try:
-                result_df = duckdiffDB.execute(target_query).pl()
-                duckdiffDB.register("target_table", result_df)
-                st.session_state.target_df = result_df
+                engine = create_engine(target_db_url)
+                with engine.connect() as conn:
+                    df = pl.read_database(query=text(target_query), connection=conn)
+                df = df.rename({col: col.strip().lower() for col in df.columns})
+                duckdiffDB.register("target_table", df)
+                st.session_state.target_df = df
             except Exception as e:
-                st.error(f"❌ Target query error: {e}")
+                st.error(f"❌ Target DB error: {e}")
 
-    elif target_input_type == "Database" and target_db_url.strip() and target_query.strip():
-        try:
-            engine = create_engine(target_db_url)
-            with engine.connect() as conn:
-                df = pl.read_database(query=text(target_query), connection=conn)
-            df = df.rename({col: col.strip().lower() for col in df.columns})
-            duckdiffDB.register("target_table", df)
-            st.session_state.target_df = df
-        except Exception as e:
-            st.error(f"❌ Target DB error: {e}")
-
-# Show ID Diff
-def show_target_not_in_source():
-    try:
-        result = duckdiffDB.execute("""
-            SELECT * FROM target_table
-            EXCEPT
-            SELECT * FROM source_table
-        """).fetchdf()
-
-        if result.shape[0] > 0:
-            st.subheader("🚫 Rows in Target but Not in Source")
-            st.dataframe(result, use_container_width=True)
-        else:
-            st.success("✅ All rows in target exist in source.")
-    except Exception as e:
-        st.error(f"❌ Target-Not-In-Source error: {e}")
-
-# Show Record-Level Diff
-def show_record_level_diff():
-    try:
-        df_source = duckdiffDB.execute("SELECT * FROM source_table EXCEPT SELECT * FROM target_table").fetchall()
-        df_target = duckdiffDB.execute("SELECT * FROM target_table EXCEPT SELECT * FROM source_table").fetchall()
-
-        column_names = [desc[0] for desc in duckdiffDB.description]
-        interleaved = []
-        for i in range(max(len(df_source), len(df_target))):
-            if i < len(df_source):
-                interleaved.append(df_source[i] + ("source",))
-            if i < len(df_target):
-                interleaved.append(df_target[i] + ("target",))
-
-        if interleaved:
-            final_columns = column_names + ["origin"]
-            html = "<table style='width:100%; border-collapse:collapse;'>"
-            html += "<thead><tr>" + "".join([f"<th style='border:1px solid #ccc; padding:6px'>{col}</th>" for col in final_columns]) + "</tr></thead><tbody>"
-            for row in interleaved:
-                color = "green" if row[-1] == "source" else "red"
-                html += "<tr>" + "".join([f"<td style='color:{color}; border:1px solid #ccc; padding:6px'>{cell}</td>" for cell in row]) + "</tr>"
-            html += "</tbody></table>"
-            st.markdown(html, unsafe_allow_html=True)
-    except Exception as e:
-        st.error(f"❌ Diff error: {e}")
-
-# Run Comparison
-if st.button("Run Comparison"):
-    load_source()
-    load_target()
-
+# ------------------- PREVIEW -------------------
+with st.container():
+    col_a, col_b = st.columns(2)
     if st.session_state.source_df is not None:
-        st.subheader("📘 Source Preview")
-        st.dataframe(st.session_state.source_df, use_container_width=True)
+        with col_a:
+            st.subheader("📘 Source Preview")
+            st.dataframe(st.session_state.source_df, use_container_width=True)
 
     if st.session_state.target_df is not None:
-        st.subheader("📙 Target Preview")
-        st.dataframe(st.session_state.target_df, use_container_width=True)
+        with col_b:
+            st.subheader("📙 Target Preview")
+            st.dataframe(st.session_state.target_df, use_container_width=True)
 
-    # Skip diffing for aggregation queries only
-    aggregation_keywords = ["group by", "sum(", "count(", "avg(", "min(", "max(", "having"]
-    if not any(kw in source_query.lower() for kw in aggregation_keywords) and \
-       not any(kw in target_query.lower() for kw in aggregation_keywords):
+# ------------------- DIFF SETTINGS -------------------
+st.markdown("### ⚙️ Diff Settings")
 
-        show_target_not_in_source()
-        show_record_level_diff()
-    else:
-        st.info("ℹ️ Skipped ID and record-level comparison due to aggregation in source or target query.")
+diff_cols = []
+common_columns = []
+if st.session_state.source_df is not None and st.session_state.target_df is not None:
+    common_columns = list(set(st.session_state.source_df.columns) & set(st.session_state.target_df.columns))
 
+    col1, col2 = st.columns([2, 2])
+    col1.markdown("**Matching Columns**")
+    col2.markdown("**Type (Dimension/Metric)**")
 
-if st.button("Join File and Target DB"):
+    for i, col in enumerate(common_columns):
+        c1, c2 = st.columns([2, 2])
+        match_col = c1.text_input("", value=col, key=f"match_col_{i}")
+        col_type = c2.selectbox("", options=["Dimension", "Metric"], index=0, key=f"col_type_{i}")
+        diff_cols.append((match_col.strip(), col_type))
+
+if st.button("Run Diff"):
+    if not diff_cols:
+        st.warning("⚠️ No matching columns selected.")
+        st.stop()
+
     try:
-        if st.session_state.source_df is None or st.session_state.target_df is None:
-            st.error("❌ Source or Target data is missing.")
-            st.stop()
-
         source_df = st.session_state.source_df
         target_df = st.session_state.target_df
 
-        # Determine join columns based on common columns
-        common_cols = list(set(source_df.columns).intersection(set(target_df.columns)))
+        dim_cols = [col for col, typ in diff_cols if typ == "Dimension"]
+        metric_cols = [col for col, typ in diff_cols if typ == "Metric"]
 
-        if not common_cols:
-            st.warning("⚠️ No common columns to perform join.")
-            st.stop()
+        # Rename metric columns before join
+        source_renamed = source_df.rename({col: f"{col}_source" for col in metric_cols})
+        target_renamed = target_df.rename({col: f"{col}_target" for col in metric_cols})
 
-        # Select first 1–2 common columns for joining
-        join_cols = common_cols[:2]  # You can adjust this as needed
-
-        # Add prefix to avoid duplicate column names
-        source_renamed = source_df.rename({col: f"s_{col}" for col in source_df.columns if col not in join_cols})
-        target_renamed = target_df.rename({col: f"t_{col}" for col in target_df.columns if col not in join_cols})
-
-        # Perform the join
-        joined_df = source_renamed.join(
+        # Perform outer join on dimension columns
+        joined = source_renamed.join(
             target_renamed,
-            left_on=join_cols,
-            right_on=join_cols,
-            how="inner"
+            on=dim_cols,
+            how="outer"
         )
 
-        st.subheader("🔗 Joined Result")
-        st.dataframe(joined_df, use_container_width=True)
-        st.success(f"✅ Joined on column(s): {', '.join(join_cols)}")
+        # Add Source/Target presence flags
+        joined = joined.with_columns([
+            pl.when(pl.all_horizontal([joined.get_column(f"{col}_source").is_not_null() for col in metric_cols]))
+              .then(True).otherwise(False).alias("Source"),
+            pl.when(pl.all_horizontal([joined.get_column(f"{col}_target").is_not_null() for col in metric_cols]))
+              .then(True).otherwise(False).alias("Target")
+        ])
+
+        st.subheader("🔍 Differences")
+        st.dataframe(joined, use_container_width=True)
 
     except Exception as e:
-        st.error(f"❌ Join failed: {e}")
+        st.error(f"❌ Diff failed: {e}")
